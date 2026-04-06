@@ -1,0 +1,54 @@
+# dependencies
+node_modules/
+
+# build
+dist/
+build/
+
+# environment
+.env
+.env.*
+!.env.example
+
+# logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# TypeScript
+*.tsbuildinfo
+
+# PM2
+.pm2/
+pids/
+*.pid
+*.pid.lock
+*.out
+*.err
+dump.pm2
+
+# temp / cache
+tmp/
+temp/
+.cache/
+
+# uploads
+uploads/
+public/uploads/
+
+# archives
+*.zip
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# coverage
+coverage/
