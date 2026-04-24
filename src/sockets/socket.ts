@@ -109,8 +109,13 @@ export const initializeSocket = (
 
     socket.on('session:join', async ({ sessionId }) => {
       try {
-        await sessionService.ensureSessionAccess(sessionId, userId);
+        const session = await sessionService.ensureSessionAccess(sessionId, userId);
         socket.join(`session:${sessionId}`);
+
+        if (session.circleId) {
+          socket.join(`circle:${String(session.circleId)}`);
+        }
+
         socket.emit('session:joined', {
           sessionId,
           message: 'Joined session successfully',
@@ -122,43 +127,65 @@ export const initializeSocket = (
       }
     });
 
-    socket.on('session:leave', ({ sessionId }) => {
+    socket.on('session:leave', async ({ sessionId }) => {
       socket.leave(`session:${sessionId}`);
+
+      try {
+        const session = await (await import('../models/ShareSession')).default
+          .findById(sessionId)
+          .select('circleId')
+          .lean<any>();
+
+        if (session?.circleId) {
+          socket.leave(`circle:${String(session.circleId)}`);
+        }
+      } catch (_error) {}
+
       socket.emit('session:left', {
         sessionId,
         message: 'Left session successfully',
       });
     });
 
-socket.on('session:location:update', async (payload) => {
-  try {
-    const result = await sessionService.saveSessionLocation({
-      sessionId: payload.sessionId,
-      userId,
-      latitude: payload.latitude,
-      longitude: payload.longitude,
-      accuracy: payload.accuracy,
-      speed: payload.speed,
-    });
+    socket.on('session:location:update', async (payload) => {
+      try {
+        const result = await sessionService.saveSessionLocation({
+          sessionId: payload.sessionId,
+          userId,
+          latitude: payload.latitude,
+          longitude: payload.longitude,
+          accuracy: payload.accuracy,
+          speed: payload.speed,
+        });
 
-    const user = await User.findById(userId).lean<any>();
-    const sessionDoc = await (await import('../models/ShareSession')).default
-      .findById(payload.sessionId)
-      .select('circleId')
-      .lean<any>();
+        const user = await User.findById(userId).lean<any>();
+        const sessionDoc = await (await import('../models/ShareSession')).default
+          .findById(payload.sessionId)
+          .select('circleId')
+          .lean<any>();
 
-    io.to(`session:${payload.sessionId}`).emit('session:location:broadcast', {
-      ...result,
-      circleId: sessionDoc?.circleId ? String(sessionDoc.circleId) : undefined,
-      name: user?.name,
-      email: user?.email,
+        const circleId = sessionDoc?.circleId ? String(sessionDoc.circleId) : undefined;
+        const broadcast = {
+          ...result,
+          circleId,
+          name: user?.name,
+          email: user?.email,
+        };
+
+        if (circleId) {
+          io
+            .to(`session:${payload.sessionId}`)
+            .to(`circle:${circleId}`)
+            .emit('session:location:broadcast', broadcast);
+        } else {
+          io.to(`session:${payload.sessionId}`).emit('session:location:broadcast', broadcast);
+        }
+      } catch (error) {
+        socket.emit('app:error', {
+          message: error instanceof Error ? error.message : 'Unable to update session location',
+        });
+      }
     });
-  } catch (error) {
-    socket.emit('app:error', {
-      message: error instanceof Error ? error.message : 'Unable to update session location',
-    });
-  }
-});
 
     socket.on('disconnect', async () => {
       await userService.setOnlineStatus(userId, false);

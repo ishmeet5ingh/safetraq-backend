@@ -1,5 +1,6 @@
 import Circle from '../../models/Circle';
 import CircleMember from '../../models/CircleMember';
+import LiveLocationPing from '../../models/LiveLocationPing';
 import User from '../../models/User';
 
 class CircleService {
@@ -232,45 +233,81 @@ class CircleService {
   }
 
   async getActiveSharers(circleId: string, userId: string) {
-  await this.ensureCircleAccess(circleId, userId);
+    await this.ensureCircleAccess(circleId, userId);
 
-  const ShareSession = (await import('../../models/ShareSession')).default;
-  const User = (await import('../../models/User')).default;
+    const ShareSession = (await import('../../models/ShareSession')).default;
+    const freshnessCutoff = new Date(Date.now() - 60 * 1000);
 
-  const sessions = await ShareSession.find({
-    circleId,
-    status: 'active',
-    latestLocation: { $exists: true },
-  }).lean<any[]>();
+    const sessions = await ShareSession.find({
+      circleId,
+      status: 'active',
+    })
+      .select('_id title ownerUserId circleId')
+      .lean<any[]>();
 
-  const userIds = sessions.map((session) => String(session.ownerUserId));
+    if (!sessions.length) {
+      return [];
+    }
 
-  const users = await User.find({
-    _id: { $in: userIds },
-  })
-    .select('name email')
-    .lean<any[]>();
+    const sessionIds = sessions.map((session) => session._id);
+    const sessionMap = new Map(
+      sessions.map((session) => [String(session._id), session]),
+    );
 
-  const userMap = new Map(users.map((user) => [String(user._id), user]));
+    const latestPings = await LiveLocationPing.aggregate([
+      {
+        $match: {
+          sessionId: { $in: sessionIds },
+          createdAt: { $gte: freshnessCutoff },
+        },
+      },
+      {
+        $sort: {
+          createdAt: -1,
+        },
+      },
+      {
+        $group: {
+          _id: '$userId',
+          sessionId: { $first: '$sessionId' },
+          latitude: { $first: '$latitude' },
+          longitude: { $first: '$longitude' },
+          accuracy: { $first: '$accuracy' },
+          speed: { $first: '$speed' },
+          updatedAt: { $first: '$createdAt' },
+        },
+      },
+    ]);
 
-  return sessions.map((session) => {
-    const owner = userMap.get(String(session.ownerUserId));
+    const userIds = latestPings.map((item) => item._id);
 
-    return {
-      sessionId: String(session._id),
-      userId: String(session.ownerUserId),
-      circleId: String(session.circleId),
-      title: session.title,
-      name: owner?.name || 'Unknown User',
-      email: owner?.email || '',
-      latitude: session.latestLocation?.latitude,
-      longitude: session.latestLocation?.longitude,
-      accuracy: session.latestLocation?.accuracy,
-      speed: session.latestLocation?.speed,
-      updatedAt: session.latestLocation?.updatedAt,
-    };
-  });
-}
+    const users = await User.find({
+      _id: { $in: userIds },
+    })
+      .select('name email')
+      .lean<any[]>();
+
+    const userMap = new Map(users.map((user) => [String(user._id), user]));
+
+    return latestPings.map((ping) => {
+      const participant = userMap.get(String(ping._id));
+      const session = sessionMap.get(String(ping.sessionId));
+
+      return {
+        sessionId: String(ping.sessionId),
+        userId: String(ping._id),
+        circleId,
+        title: session?.title || 'Live session',
+        name: participant?.name || 'Unknown User',
+        email: participant?.email || '',
+        latitude: ping.latitude,
+        longitude: ping.longitude,
+        accuracy: ping.accuracy,
+        speed: ping.speed,
+        updatedAt: ping.updatedAt,
+      };
+    });
+  }
 }
 
 export default new CircleService();

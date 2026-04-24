@@ -176,21 +176,25 @@ class SessionService {
       throw ApiError.notFound('Session not found');
     }
 
-    if (String(session.ownerUserId) !== payload.userId) {
-      throw ApiError.forbidden('Only the session owner can publish location');
+    await this.ensureSessionAccess(payload.sessionId, payload.userId);
+
+    if (session.status !== 'active') {
+      throw ApiError.conflict('Only active sessions can publish location');
     }
 
     const updatedAt = new Date();
 
-    session.latestLocation = {
-      latitude: payload.latitude,
-      longitude: payload.longitude,
-      accuracy: payload.accuracy,
-      speed: payload.speed,
-      updatedAt,
-    };
+    if (String(session.ownerUserId) === payload.userId) {
+      session.latestLocation = {
+        latitude: payload.latitude,
+        longitude: payload.longitude,
+        accuracy: payload.accuracy,
+        speed: payload.speed,
+        updatedAt,
+      };
 
-    await session.save();
+      await session.save();
+    }
 
     await LiveLocationPing.create({
       sessionId: session._id,
